@@ -13,6 +13,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.Locale;
 
 public class Transform {
 
@@ -49,7 +50,8 @@ public class Transform {
     public ResultadoTransform ejecutarDesdeCola(Cola<RegistroEducativo> cola) {
         ListaEnlazada<RegistroLimpio> resultado = new ListaEnlazada<>();
         Pila<ErrorETL> pilaErrores = new Pila<>();
-        // Indice auxiliar O(1) para detectar claves duplicadas (Anio_lectivo|AMIE) en 286k registros.
+
+        // Indice auxiliar para detectar claves duplicadas.
         Set<String> clavesVistas = new HashSet<>();
         Map<String, Integer> frecuencias = new LinkedHashMap<>();
 
@@ -69,29 +71,32 @@ public class Transform {
 
             RegistroMatricula rm = (RegistroMatricula) reg;
             String anio = limpiarTexto(rm.getAnioLectivo());
-            String amie = limpiarTexto(rm.getAmie()).toUpperCase();
+            String amie = limpiarTexto(rm.getAmie()).toUpperCase(Locale.ROOT);
             String institucion = limpiarTexto(rm.getNombreInstitucion());
-            String provincia = limpiarTexto(rm.getProvincia()).toUpperCase();
+            String provincia = limpiarTexto(rm.getProvincia()).toUpperCase(Locale.ROOT);
             String clave = anio + "|" + amie;
 
-            // 1. Validar identificadores y campos obligatorios
-            if (anio.isEmpty() || amie.isEmpty() || institucion.isEmpty() || provincia.isEmpty()) {
+            // 1. Validar identificadores y campos obligatorios.
+            if (anio.isEmpty() || amie.isEmpty()
+                    || institucion.isEmpty() || provincia.isEmpty()) {
                 registrarError(pilaErrores, frecuencias, rm.getNumeroFila(), clave,
-                        "DATOS_INCOMPLETOS", "Anio_lectivo, AMIE, Nombre_Institucion o Provincia vacios");
+                        "DATOS_INCOMPLETOS",
+                        "Anio_lectivo, AMIE, Nombre_Institucion o Provincia vacios");
                 descartados++;
                 continue;
             }
 
-            // 2. Detectar duplicados por clave compuesta (Anio_lectivo|AMIE)
-            if (!clavesVistas.add(clave)) {
+            // 2. Detectar duplicados por clave compuesta.
+            if (clavesVistas.contains(clave)) {
                 registrarError(pilaErrores, frecuencias, rm.getNumeroFila(), clave,
                         "DUPLICADO", "Registro duplicado para la clave " + clave);
                 descartados++;
                 continue;
             }
 
-            // 3. Parsear campos numericos eliminando separador de miles '.'
+            // 3. Interpretar los contadores de estudiantes.
             int total, prom, noProm, aband;
+
             try {
                 total = parsearEnteroMineduc(rm.getTotalEstudiantes());
                 prom = parsearEnteroMineduc(rm.getPromovidos());
@@ -99,23 +104,26 @@ public class Transform {
                 aband = parsearEnteroMineduc(rm.getAbandono());
             } catch (NumberFormatException e) {
                 registrarError(pilaErrores, frecuencias, rm.getNumeroFila(), clave,
-                        "FORMATO_NUMERICO", "Valor no numerico en contadores de estudiantes");
+                        "FORMATO_NUMERICO",
+                        "Valor no numerico en contadores de estudiantes");
                 descartados++;
                 continue;
             }
 
-            // 4. Validar rangos y consistencia matematica
+            // 4. Validar rangos y consistencia matematica.
             if (total <= 0 || prom < 0 || noProm < 0 || aband < 0) {
                 registrarError(pilaErrores, frecuencias, rm.getNumeroFila(), clave,
-                        "RANGO_INVALIDO", "Total debe ser > 0 y subtotales >= 0");
+                        "RANGO_INVALIDO",
+                        "Total debe ser > 0 y subtotales >= 0");
                 descartados++;
                 continue;
             }
 
-            if (prom + noProm + aband != total) {
+            if ((long) prom + noProm + aband != total) {
                 registrarError(pilaErrores, frecuencias, rm.getNumeroFila(), clave,
                         "INCONSISTENCIA_SUMA",
-                        String.format("Prom(%d)+NoProm(%d)+Aband(%d) != Total(%d)",
+                        String.format(
+                                "Prom(%d)+NoProm(%d)+Aband(%d) != Total(%d)",
                                 prom, noProm, aband, total));
                 descartados++;
                 continue;
@@ -123,10 +131,10 @@ public class Transform {
 
             RegistroLimpio limpio = new RegistroLimpio(
                     anio,
-                    limpiarTexto(rm.getZona()).toUpperCase(),
+                    limpiarTexto(rm.getZona()).toUpperCase(Locale.ROOT),
                     provincia,
-                    limpiarTexto(rm.getCanton()).toUpperCase(),
-                    limpiarTexto(rm.getParroquia()).toUpperCase(),
+                    limpiarTexto(rm.getCanton()).toUpperCase(Locale.ROOT),
+                    limpiarTexto(rm.getParroquia()).toUpperCase(Locale.ROOT),
                     institucion,
                     amie,
                     limpiarTexto(rm.getSostenimiento()),
@@ -134,14 +142,24 @@ public class Transform {
                     limpiarTexto(rm.getRegimenEscolar()),
                     total, prom, noProm, aband
             );
+
             resultado.insertar(limpio);
+
+            // Solo un registro aceptado reserva la clave.
+            // Una fila invalida permite una correccion posterior.
+            clavesVistas.add(clave);
         }
 
-        return new ResultadoTransform(resultado, pilaErrores, procesados, descartados, frecuencias);
+        return new ResultadoTransform(
+                resultado, pilaErrores, procesados, descartados, frecuencias);
     }
 
-    private void registrarError(Pila<ErrorETL> pila, Map<String, Integer> frecuencias,
-                                long fila, String clave, String categoria, String detalle) {
+    private void registrarError(Pila<ErrorETL> pila,
+                                Map<String, Integer> frecuencias,
+                                long fila,
+                                String clave,
+                                String categoria,
+                                String detalle) {
         pila.apilar(new ErrorETL(fila, clave, categoria, detalle));
         frecuencias.merge(categoria, 1, Integer::sum);
     }
@@ -152,8 +170,19 @@ public class Transform {
     }
 
     private int parsearEnteroMineduc(String valor) {
-        if (valor == null) throw new NumberFormatException("Valor nulo");
-        String sinMiles = valor.trim().replace(".", "");
+        if (valor == null) {
+            throw new NumberFormatException("Valor nulo");
+        }
+
+        String texto = valor.trim();
+
+        // El punto representa miles, no decimales.
+        // Por ejemplo: 1.010 se convierte en 1010; 1.5 se rechaza.
+        if (!texto.matches("-?(?:[0-9]+|[0-9]{1,3}(?:\\.[0-9]{3})+)")) {
+            throw new NumberFormatException("Formato entero MINEDUC invalido");
+        }
+
+        String sinMiles = texto.replace(".", "");
         return Integer.parseInt(sinMiles);
     }
 }
