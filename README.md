@@ -1,5 +1,27 @@
 # SmartETL-DS + IA
 
+## Segundo hito: MINEDUC
+
+Se verificó el procesamiento de registros mediante el flujo:
+
+CSV → Extract → Cola FIFO → Transform → Lista de válidos / Pila de errores
+
+Esta etapa continúa con el dataset y el modelo de datos de la primera
+entrega. Incluye validaciones, normalización, detección de duplicados
+y registro de errores.
+
+**Verificación:** 55 comprobaciones correctas y 0 fallidas, incluyendo
+el procesamiento del histórico de 286.111 registros del MINEDUC.
+
+Para ejecutar las pruebas desde PowerShell:
+
+    powershell -ExecutionPolicy Bypass -File .\verificar_hito2.ps1
+
+Consulta el alcance, las reglas y los resultados en el
+[Informe del segundo hito](docs/hito2.md).
+
+---
+
 Proyecto final integrador de **Estructuras de Datos** (3.er semestre – Ingeniería de Software, Universidad Técnica de Ambato) orientado al procesamiento de registros administrativos educativos del Ministerio de Educación del Ecuador (MINEDUC) mediante un pipeline ETL en Java, estructuras de datos implementadas desde cero y una capa de Inteligencia Artificial para generación automática de flujogramas y análisis técnico.
 
 ## Objetivo
